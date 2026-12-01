@@ -112,6 +112,48 @@ finally:
 PY
 }
 
+# display-hub's LD record (display-hub protocol.md §6.2b): one record of LD / PC / alpha for every
+# client (the web page, a USB host, these keys). The keys write through it; the direct disptool
+# path below stays for a Pi without the hub, an older hub, or a display the hub has no LD controls
+# for (the 3x QVue).
+HUB_CTL="${DISPLAY_HUB_CTL:-/home/pi/display-hub/bin/display-hub-ctl}"
+
+# hub_ldpc_set <ld|pc> <on|off>: ld_controls.set as client "streamdeck". Never under LOCK_FILE: the
+# hub takes that lock itself around its writes. On success prints "<fpga> <ld> <pc>" (legacy or
+# spartan7; on / off as the hub's record has them afterwards: LD off takes PC off).
+# Returns 0 done, 1 refused (the key goes back), 3 no hub path (use the direct write).
+hub_ldpc_set() {
+    local val out rc
+    [ -x "$HUB_CTL" ] || return 3
+    val=$([ "$2" = on ] && echo true || echo false)
+    out=$("$HUB_CTL" --compact --timeout=4000 ld_controls.set "{\"$1\":$val,\"client\":\"streamdeck\"}" 2>/dev/null)
+    rc=$?
+    [ "$rc" -eq 2 ] && return 3          # no hub, or no reply
+    printf '%s' "$out" | python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+except ValueError:
+    sys.exit(3)
+if r.get("ok"):
+    d = r.get("data") or {}
+    c = d.get("controls") or {}
+    onoff = lambda k: "on" if (c.get(k) or {}).get("value") else "off"
+    print(d.get("fpga", "unknown"), onoff("ld"), onoff("pc"))
+    sys.exit(0)
+e = r.get("error") or {}
+if e.get("code") == "unknown_command" or e.get("reason") in ("feature_absent", "device_not_configured"):
+    sys.exit(3)
+print("%s/%s: %s" % (e.get("code"), e.get("reason"), e.get("message")), file=sys.stderr)
+sys.exit(1)'
+}
+
+# save_both <ld on|off> <pc on|off> <fpganew|fpga|fpgaauto>: the file as the hub's record has it,
+# at once (the hub writes it too, at most every 5 s; the keys follow the file every second).
+save_both() {
+    save_choice local_dimming "$1" "$3" && save_choice pixel_compensation "$2" "$3"
+}
+
 # set_fpga <localdim|pixelcomp> <on|off> <device>
 set_fpga() {
     "$DISPTOOL" --i2cdev="$I2CDEV" --device="$3" --command="$1" --value="$2"

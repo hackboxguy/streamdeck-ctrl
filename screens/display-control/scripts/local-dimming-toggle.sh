@@ -16,8 +16,32 @@ case "${1:-}" in
 esac
 PREVIOUS_STATE=$([ "$STATE" = on ] && echo off || echo on)
 
-# Action scripts run asynchronously; the shared lock keeps rapid presses
-# across both keys ordered at the FPGA. flock is on the Pi target; continue
+# Through display-hub's LD record first (no lock held: the hub takes it around its writes).
+HUB_OUT=$(hub_ldpc_set ld "$STATE")
+case $? in
+    0)
+        # shellcheck disable=SC2086 # "<fpga> <ld> <pc>"
+        set -- $HUB_OUT
+        DEVICE=$([ "$1" = spartan7 ] && echo fpganew || echo fpga)
+        if ! save_both "$2" "$3" "$DEVICE"; then
+            echo "local-dimming: written through display-hub but failed to update $STATE_FILE" >&2
+        fi
+        if [ "ld" = ld ]; then
+            notify_key display.pixel_compensation "$3"   # LD off takes PC off
+        fi
+        notify_key display.local_dimming "$STATE"
+        echo "local-dimming: $STATE (display-hub, $1)"
+        exit 0
+        ;;
+    1)
+        echo "local-dimming: display-hub refused; restoring Stream Deck icon" >&2
+        notify_key display.local_dimming "$PREVIOUS_STATE"
+        exit 1
+        ;;
+esac
+
+# No hub path: the FPGA directly, as before. Action scripts run asynchronously; the shared lock
+# keeps rapid presses across both keys ordered at the FPGA. flock is on the Pi target; continue
 # safely if a minimal image does not provide it.
 if command -v flock >/dev/null 2>&1; then
     exec 9>"$LOCK_FILE"

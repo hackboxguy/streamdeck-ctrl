@@ -17,11 +17,17 @@
 #
 # Nothing is sent while a flash script holds /tmp/target-flash.lock (the MCU
 # may be in its bootloader or in an FPGA flash session).
+#
+# The switch goes through display-hub (panel.set_power) where it runs, so the hub
+# sees the power-on; after a power-on the key asks the hub to re-apply its LD /
+# PC / alpha record (ld_controls.restore): the display FPGA comes back at its
+# power-up values. Without the hub (or with an older one) disptool writes it.
 
 DISPTOOL="${MICROPANEL_HOME:-/home/pi/micropanel}/bin/disptool"
 SOCK="/run/streamdeck-ctrl/notify.sock"
 FLASH_LOCK="/tmp/target-flash.lock"
 NOTIFY_ID="display.power"
+HUB_CTL="${DISPLAY_HUB_CTL:-/home/pi/display-hub/bin/display-hub-ctl}"
 
 strip_ansi() {
     sed 's/\x1b\[[0-9;]*m//g'
@@ -49,6 +55,28 @@ is_display_manager() {
         notservedbythisfirmware) [ -n "$(read_state)" ] ;;
         *) return 1 ;;
     esac
+}
+
+# hub_power <on|off>: 0 written, 1 refused, 3 no hub path (use disptool).
+hub_power() {
+    local out rc
+    [ -x "$HUB_CTL" ] || return 3
+    out=$("$HUB_CTL" --compact --timeout=4000 panel.set_power "{\"on\":$([ "$1" = on ] && echo true || echo false)}" 2>/dev/null)
+    rc=$?
+    [ "$rc" -eq 2 ] && return 3
+    printf '%s' "$out" | python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+except ValueError:
+    sys.exit(3)
+if r.get("ok"):
+    sys.exit(0)
+e = r.get("error") or {}
+if e.get("code") == "unknown_command" or e.get("reason") == "feature_absent":
+    sys.exit(3)
+print("%s/%s: %s" % (e.get("code"), e.get("reason"), e.get("message")), file=sys.stderr)
+sys.exit(1)'
 }
 
 notify_key() {
@@ -84,8 +112,15 @@ refuse() {
 flash_running && refuse "a flash is in progress, not touching the display"
 is_display_manager || refuse "the display IOC does not run display_manager (no 0x66 DISP_POWER)"
 
-timeout 3 "$DISPTOOL" --device=ioc --command=disppower --value="$WANT" >/dev/null 2>&1 \
-    || refuse "disppower --value=$WANT failed"
+hub_power "$WANT"
+case $? in
+    0) ;;
+    1) refuse "display-hub refused panel.set_power $WANT" ;;
+    *)
+        timeout 3 "$DISPTOOL" --device=ioc --command=disppower --value="$WANT" >/dev/null 2>&1 \
+            || refuse "disppower --value=$WANT failed"
+        ;;
+esac
 
 # Confirm from the register, not from the write's exit status.
 for _ in 1 2 3 4 5; do
@@ -101,3 +136,10 @@ fi
 
 notify_key "$WANT"
 echo "display-power: $WANT"
+
+# Back on: the hub re-applies LD / PC / alpha (nothing when it has nothing to re-apply, or no LD
+# controls for this display). Best effort: the web page and the hub's own checks cover a miss.
+if [ "$WANT" = on ] && [ -x "$HUB_CTL" ]; then
+    sleep 1
+    "$HUB_CTL" --compact --timeout=4000 ld_controls.restore '{"client":"streamdeck"}' >/dev/null 2>&1 || true
+fi

@@ -467,7 +467,7 @@ on, with the camera choice it had. The old `cluster-demo` app is no longer start
 The stand-alone screen's Video-1 / Video-2 keys are not on this page: micropanel has no
 `cluster-video` unit (its videos are launcher tiles of their own).
 
-**Display Power** (page 1, row 3, column 2): a toggle that switches the remote display on or off through its IOC: `scripts/display-power.sh on|off` runs `disptool --device=ioc --command=disppower --value=on|off` (0x66 `DISP_POWER` register 0x0200; the IOC switches the panel, the FPGA and the FPD-Link stay up) and confirms the result by reading the register back; the key follows the register (`display-power.sh state`, every 3 s), so a change made elsewhere shows too. Only boards running `display_manager` (OTS-OLED, LAT45, S7, 3x QVue) have it: with anything else, or while a flash key holds `/tmp/target-flash.lock`, the press is refused and the icon goes back. Only 0x66 is used (a read of 0x32 hangs the stock QVue firmware). Icons: `images/make-display-power-icon.py`.
+**Display Power** (page 1, row 3, column 2): a toggle that switches the remote display on or off through its IOC: `scripts/display-power.sh on|off` switches through display-hub (`panel.set_power`) where it runs, else `disptool --device=ioc --command=disppower --value=on|off` (0x66 `DISP_POWER` register 0x0200; the IOC switches the panel, the FPGA and the FPD-Link stay up); after a power-on it asks the hub to re-apply LD / PC / alpha (`ld_controls.restore`), since the display FPGA comes back at its power-up values and confirms the result by reading the register back; the key follows the register (`display-power.sh state`, every 3 s), so a change made elsewhere shows too. Only boards running `display_manager` (OTS-OLED, LAT45, S7, 3x QVue) have it: with anything else, or while a flash key holds `/tmp/target-flash.lock`, the press is refused and the icon goes back. Only 0x66 is used (a read of 0x32 hangs the stock QVue firmware). Icons: `images/make-display-power-icon.py`.
 
 **OTA keys (page 6, top row)**: OTA-IOC, OTA-983, OTA-FPGA and OTA-System update the display IOC, the 983HH serializer board, the QVue FPGA and the SD card's system image in the field, with the same tools and rules as the System Manager app (br-wrapper `system-manager-app`), so the two never disagree. Each key is **grey** when there is nothing to do, **yellow** when an update is available, then **blinks green with a progress bar** while it runs and ends **green** or **red**. A press only counts after a **1.5 s hold** (a bar fills while held; letting go early cancels), and only on a yellow or red key.
 
@@ -506,11 +506,19 @@ Icons: `images/make-qvue-warp-icons.py`.
 
 **Pixel Compensation** is greyed out and ignores presses while Local Dimming is off (`"enabled_when": {"key": "display.local_dimming", "state": "on"}`): pixel compensation has no effect without local dimming. Its own on/off still shows under the grey, and it comes back as it was when LD is switched on.
 
-**Local Dimming / Pixel Compensation** keep the choice where every app with LD/PC buttons
-keeps it (`scripts/fpga-ldpc-lib.sh`): `/data/cluster/fpga-ldpc-state.json`, else
-`/tmp/fpga-ldpc-state.json`, and drive the FPGA through micropanel's `disptool` with the
-apps' rule — the new register slave (`0x1E`) whenever it answers, the legacy registers
-(`0x29`, `0x47`) only on an FPGA without it.
+**Local Dimming / Pixel Compensation** write through display-hub's LD record where the hub
+runs (`display-hub-ctl ld_controls.set`, client `streamdeck`; display-hub protocol.md §6.2b),
+so the web page and a USB host (an Android HAL) see the change and the hub re-applies it after a
+display power cycle. The hub's rules apply (Local Dimming off takes Pixel Compensation off; a
+refusal such as `ld_off`, `flash_lock` or `fpga_new_present` turns the key back). The script holds
+no lock around that call: the hub takes `/tmp/fpga-ldpc.lock` itself around its writes. The keys
+then write both values into the shared choice at once
+(`scripts/fpga-ldpc-lib.sh`: `/data/cluster/fpga-ldpc-state.json`, else `/tmp/fpga-ldpc-state.json`;
+the hub writes it too, at most every 5 s, and the keys follow the file every second). Without the
+hub, with a hub older than `ld_controls.*`, or on a display the hub has no LD controls for (the 3x
+QVue), they drive the FPGA directly through micropanel's `disptool` under that lock, with the
+apps' rule: the new register slave (`0x1E`) whenever it answers, the legacy registers (`0x29`,
+`0x47`) only on an FPGA without it.
 
 The Mini variant (`display-control-3x2.json`) is a page of its own, the SDR/HDR demo clip
 keys and the Player keys with IP Address; it is unchanged.
