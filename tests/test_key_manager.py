@@ -619,3 +619,33 @@ class TestTaskOta:
         assert km.get_key((0, 0)).hold_sec == 0
         _, state, _ = km.handle_press((0, 0))
         assert state == "running"
+
+
+# ---------------------------------------------------------------------------
+# "unavailable": a toggle key whose function this display does not have (the
+# Display Power key on the 12.3" NQ1, which has no display IOC)
+# ---------------------------------------------------------------------------
+
+class TestUnavailable:
+    def _km(self):
+        k = toggle_cfg(position=[0, 0], label="Display", initial_state="on", notification_id="display.power")
+        k["icons"] = {"on": "on.bmp", "off": "off.bmp"}
+        return KeyManager([k], make_queue())
+
+    def test_unavailable_greys_the_key_and_ignores_presses(self):
+        km = self._km()
+        ok, err = km.handle_notification("display.power", state="unavailable")
+        assert ok, err
+        ks = km.get_key_by_notification_id("display.power")
+        assert not ks.enabled
+        info = ks.get_render_info()
+        assert info["disabled"] is True and info["icon_path"] == "off.bmp"
+        _, state, action = km.handle_press((0, 0))
+        assert state == "unavailable" and action is None
+
+    def test_back_to_on_off_when_the_function_returns(self):
+        km = self._km()
+        km.handle_notification("display.power", state="unavailable")
+        km.handle_notification("display.power", state="off")
+        ks = km.get_key_by_notification_id("display.power")
+        assert ks.enabled and ks.state == "off"

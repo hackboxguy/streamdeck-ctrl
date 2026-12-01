@@ -211,7 +211,7 @@
       "notification_id": "display.power",
       "state_watch": {
         "command": "{INSTALL_DIR}/screens/display-control/scripts/display-power.sh state",
-        "text_map": {"on": "on", "off": "off"},
+        "text_map": {"on": "on", "off": "off", "unavailable": "unavailable"},
         "poll_interval_sec": 3
       },
       "action": {

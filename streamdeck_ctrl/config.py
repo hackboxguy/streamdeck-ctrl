@@ -22,6 +22,9 @@ _HEX_COLOR = "^#[0-9A-Fa-f]{6}$"
 # confirm: the task waits for a second press (hold) to go on, e.g. before
 # a step that cannot be undone; the script that asked decides what a timeout means
 TASK_STATES = ("idle", "running", "success", "failure", "available", "confirm")
+# A toggle / radio key whose function this display does not have (its state_watch says so):
+# drawn greyed out with its "off" icon, presses ignored.
+UNAVAILABLE = "unavailable"
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -96,20 +99,22 @@ KEY_COMMON = {
                 "timeout_sec": {"type": "integer", "minimum": 1},
                 # a JSON file's boolean, or the word through a map ("*": anything else)
                 "json_key": {"type": "string"},
-                # on/off for toggle and radio keys; a task key's states
+                # on/off for toggle and radio keys, and "unavailable" (the
+                # function does not exist on this display: the key is greyed out
+                # and ignores presses); a task key's states
                 # (idle/running/success/failure) for a task key
                 "text_map": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
-                        "enum": ["on", "off"] + list(TASK_STATES),
+                        "enum": ["on", "off", "unavailable"] + list(TASK_STATES),
                     },
                     "minProperties": 1,
                 },
                 "poll_interval_sec": {"type": "integer", "minimum": 1},
                 "default_state": {
                     "type": "string",
-                    "enum": ["on", "off"] + list(TASK_STATES),
+                    "enum": ["on", "off", "unavailable"] + list(TASK_STATES),
                 },
             },
             "oneOf": [{"required": ["path"]}, {"required": ["command"]}],
@@ -588,7 +593,7 @@ def _validate_state_watch_keys(keys):
                 f"Key '{key['label']}': a state_watch command needs text_map"
             )
         # The states the map and the default may name are the key type's own
-        valid = TASK_STATES if key["icon_type"] == "task" else ("on", "off")
+        valid = TASK_STATES if key["icon_type"] == "task" else ("on", "off", UNAVAILABLE)
         named = list(watch.get("text_map", {}).values())
         if "default_state" in watch:
             named.append(watch["default_state"])

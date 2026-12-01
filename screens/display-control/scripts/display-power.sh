@@ -3,8 +3,11 @@
 #
 #   display-power.sh on|off   the Display key's press ({state} = requested state)
 #   display-power.sh state    print "on" / "off" for the key's state_watch;
-#                             exits non-zero (the key stays as it is) when the
-#                             state cannot be read
+#                             "unavailable" when display-hub says this display
+#                             type has no panel power (the 12.3" NQ1: no display
+#                             IOC): the key is greyed out, and nothing touches
+#                             the bus; exits non-zero (the key stays as it is)
+#                             when the state cannot be read
 #
 # `disptool --device=ioc --command=disppower --value=on|off` writes 0x01/0x00
 # to the display IOC's (0x66) DISP_POWER register 0x0200; without a value it
@@ -57,6 +60,20 @@ is_display_manager() {
     esac
 }
 
+# The hub's word on this display type (hub.get_capabilities, no I2C): prints "absent" when its
+# profile has no panel_power, nothing without a hub (or with one that does not say).
+hub_panel_power() {
+    [ -x "$HUB_CTL" ] || return 0
+    "$HUB_CTL" --compact --timeout=2000 hub.get_capabilities 2>/dev/null | python3 -c '
+import json, sys
+try:
+    f = ((json.load(sys.stdin).get("data") or {}).get("features") or {}).get("panel_power") or {}
+except ValueError:
+    sys.exit(0)
+if f.get("state") == "absent":
+    print("absent")' 2>/dev/null
+}
+
 # hub_power <on|off>: 0 written, 1 refused, 3 no hub path (use disptool).
 hub_power() {
     local out rc
@@ -89,6 +106,10 @@ notify_key() {
 
 case "${1:-}" in
     state)
+        if [ "$(hub_panel_power)" = absent ]; then
+            echo unavailable        # greyed out; no disptool poll of 0x66 every 3 s
+            exit 0
+        fi
         flash_running && exit 1
         is_display_manager || exit 1
         s=$(read_state)
@@ -109,6 +130,7 @@ refuse() {
     exit 1
 }
 
+[ "$(hub_panel_power)" = absent ] && refuse "this display type has no panel power (no display IOC)"
 flash_running && refuse "a flash is in progress, not touching the display"
 is_display_manager || refuse "the display IOC does not run display_manager (no 0x66 DISP_POWER)"
 

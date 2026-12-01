@@ -147,7 +147,7 @@ def test_display_power_through_the_hub_then_restore(rig):
     (rig.dir / "power").write_text("on\n")    # the IOC applies it (read back by disptool)
     r = rig.run("display-power.sh", "on")
     assert r.returncode == 0, r.stderr
-    calls = rig.calls()
+    calls = [c for c in rig.calls() if "hub.get_capabilities" not in c]   # the press asks first (no I2C)
     assert json.loads(calls[0].split("panel.set_power ", 1)[1]) == {"on": True}
     assert "ld_controls.restore" in calls[1] and '"client":"streamdeck"' in calls[1]
     assert not any("--value=" in c for c in rig.disptool()), "no direct write when the hub did it"
@@ -159,3 +159,27 @@ def test_display_power_off_without_restore_and_fallback_without_hub(rig):
     assert r.returncode == 0, r.stderr
     assert any("--command=disppower" in c and "--value=off" in c for c in rig.disptool())
     assert not any("ld_controls.restore" in c for c in rig.calls())
+
+
+CAPS_NO_PANEL = json.dumps({"v": 1, "id": 1, "ok": True,
+                            "data": {"features": {"panel_power": {"state": "absent"}, "ld_legacy": {"state": "supported"}}}})
+
+
+def test_display_power_unavailable_without_panel_power(rig):
+    """The 12.3" NQ1 (no display IOC): the key's state poll says "unavailable" (greyed out) from
+    the hub's capabilities alone, with no disptool read of 0x66; a press is refused the same way."""
+    rig.reply("hub.get_capabilities", CAPS_NO_PANEL)
+    r = rig.run("display-power.sh", "state")
+    assert (r.returncode, r.stdout.strip()) == (0, "unavailable")
+    r = rig.run("display-power.sh", "on")
+    assert r.returncode == 1 and "no panel power" in r.stderr
+    assert rig.disptool() == [], "nothing touched 0x66"
+    assert not any("panel.set_power" in c for c in rig.calls())
+
+
+def test_display_power_state_as_before_with_panel_power(rig):
+    rig.reply("hub.get_capabilities", json.dumps({"v": 1, "id": 1, "ok": True,
+                                                  "data": {"features": {"panel_power": {"state": "supported"}}}}))
+    (rig.dir / "power").write_text("on\n")
+    r = rig.run("display-power.sh", "state")
+    assert (r.returncode, r.stdout.strip()) == (0, "on")

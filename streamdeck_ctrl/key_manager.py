@@ -3,7 +3,7 @@
 import logging
 import queue
 
-from streamdeck_ctrl.config import TASK_STATES
+from streamdeck_ctrl.config import TASK_STATES, UNAVAILABLE
 
 # Task states whose border blinks: a job at work, and a job waiting for an answer
 BLINK_STATES = ("running", "confirm")
@@ -81,7 +81,10 @@ class KeyState:
     @property
     def enabled(self):
         """False while an `enabled_when` condition is not met: the key is
-        drawn greyed out and presses are ignored."""
+        drawn greyed out and presses are ignored. Also while a toggle / radio
+        key is "unavailable": its function does not exist on this display."""
+        if self._state == UNAVAILABLE:
+            return False
         return self._enabled_check is None or bool(self._enabled_check())
 
     def press(self):
@@ -154,10 +157,10 @@ class KeyState:
             tuple: (success: bool, error_message: str or None)
         """
         if self.icon_type in ("toggle", "radio"):
-            if new_state not in ("on", "off"):
+            if new_state not in ("on", "off", UNAVAILABLE):
                 return False, (
                     f"invalid state '{new_state}' for {self.icon_type} key "
-                    f"'{self.label}', valid: on, off"
+                    f"'{self.label}', valid: on, off, {UNAVAILABLE}"
                 )
             self._state = new_state
             self._enqueue_render()
@@ -286,9 +289,9 @@ class KeyState:
         if self.icon_type == "static":
             info["icon_path"] = icons.get("default")
         elif self.icon_type == "toggle":
-            info["icon_path"] = icons.get(self._state)
+            info["icon_path"] = icons.get(self._state) or icons.get("off")   # unavailable: "off", greyed
         elif self.icon_type == "radio":
-            info["icon_path"] = icons.get(self._state)
+            info["icon_path"] = icons.get(self._state) or icons.get("off")
         elif self.icon_type == "multistate":
             info["icon_path"] = icons.get(self._state)
         elif self.icon_type == "task":
